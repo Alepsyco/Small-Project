@@ -2,12 +2,12 @@
 
 STAGE B
 
-Carica Z da Stage A
-Discretizzazione running quantile  LOW  MID HIGH
-FP-Growth per pattern sincroni (sensori frequenti)
-SPADE per pattern sequenziali temporali (se prima viene x verrà y dopo tot tempo)
-ILP con Aleph induzione regole logiche
-Salvataggio output per Stage C
+Load Z from Stage A
+Low-Mid-High running quantile discretization
+FP-Growth for synchronous patterns (frequent sensors)
+SPADE for temporally sequential patterns (if x comes first, y comes after a certain amount of time)
+ILP with Aleph induction logic rules
+Save output for Stage C
 
 --------------------------------------------------------------------------------
 """
@@ -27,7 +27,7 @@ from mlxtend.frequent_patterns import fpgrowth, association_rules
 warnings.filterwarnings("ignore")
 
 # --------------------------------------------------------------------------------
-# PERCORSI
+# PATHS
 # --------------------------------------------------------------------------------
 
 OUT_DIR     = Path(r"C:\Users\Aless\PycharmProjects\Demo1\OUTPUT")
@@ -43,7 +43,7 @@ for var in ("TMPDIR", "TMP", "TEMP"):
 os.chdir(CSPADE_TMP)
 
 # --------------------------------------------------------------------------------
-# PARAMETRI
+# PARAMETERS
 # --------------------------------------------------------------------------------
 
 KEEP_IDX          = list(range(16))
@@ -51,27 +51,27 @@ FP_MIN_SUPPORT    = 0.30
 FP_MIN_CONFIDENCE = 0.85
 SPADE_SUPPORT     = 0.20
 SPADE_MIN_COUNT   = 500
-SPADE_WINDOW      = 5
-SPADE_STRIDE      = 3
+SPADE_WINDOW      = 5   #how many items in window
+SPADE_STRIDE      = 3   #how many steps forward (ALWAYS > SPADE_WINDOW)
 DISC_WINDOW       = 50
 TARGET_SENSOR     = 1
 H_HORIZON         = 3
 
 
-# Target fisico feature di X_normalized per definire i positivi
-# Colonne X_normalized: 0-3 current, 4-7 voltage, 8-11 temperature, 12-15 resistance, 16-19 charge_cap, 20-23 discharge_cap
-# Ogni gruppo: mean(0), min(1), max(2), last(3)
+# Physical target feature of X_normalized to define positives
+# columns X_normalized: 0-3 current, 4-7 voltage, 8-11 temperature, 12-15 resistance, 16-19 charge_cap, 20-23 discharge_cap
+# each group: mean(0), min(1), max(2), last(3)
 
 
 TARGET_PHYS_COL = 20
-DROP_THRESHOLD  = 0.12  # drop relativo minimo per essere positivo (12%) #MODIFICARE CON ATTENZIONE
+DROP_THRESHOLD  = 0.12  # minimum relative drop to be considered positive (12%) #MODIFY WITH CAUTION
 
-ALEPH_MAX_TIMESTEPS = 400   #NON AUMENTARE TROPPO
+ALEPH_MAX_TIMESTEPS = 400   #DO NOT RAISE TOO MUCH
 ALEPH_NEG_RATIO     = 2
-MAX_SPADE_IN_MODEB  = 10    #NON AUMENTARE TROPPO
+MAX_SPADE_IN_MODEB  = 10    #DO NOT RAISE TOO MUCH
 
 # --------------------------------------------------------------------------------
-# 1. CARICAMENTO OUTPUT STAGE A
+# LOAD OUTPUT STAGE A
 # --------------------------------------------------------------------------------
 
 
@@ -84,12 +84,12 @@ with open(META_PATH, "rb") as f:
 with open(X_PHYS_PATH, "rb") as f:
     X_phys = np.asarray(pickle.load(f), dtype=np.float32)
 
-print(f"X_phys shape: {X_phys.shape}  (feature fisiche originali)")
-print(f"  TARGET_PHYS_COL={TARGET_PHYS_COL}  DROP_THRESHOLD={DROP_THRESHOLD}")
-print(f"Z shape: {Z.shape}  (valori unici: {np.unique(Z)})")
+print(f"X_phys shape: {X_phys.shape}  (original features of the battery)")
+print(f"TARGET_PHYS_COL={TARGET_PHYS_COL}  DROP_THRESHOLD={DROP_THRESHOLD}")
+print(f"Z shape: {Z.shape}  (unique values: {np.unique(Z)})")
 
 # --------------------------------------------------------------------------------
-# DISCRETIZZAZIONE RUNNING QUANTILES
+# DISCRETIZATION RUNNING QUANTILES
 # --------------------------------------------------------------------------------
 
 def discretize_series_running(series, window=50):
@@ -124,44 +124,45 @@ print(f"discrete_matrix shape: {discrete_matrix.shape}")
 # FP-GROWTH
 # --------------------------------------------------------------------------------
 
-print("FP-Growth Pattern sincroni")
+print("FP-Growth synchronous patterns")
 
 item = [
-    [f"S{j+1}={row[j]}" for j in KEEP_IDX if row[j] != 'vuoto']
+    [f"S{j+1}={row[j]}" for j in KEEP_IDX if row[j] != 'void']
     for row in discrete_matrix
 ]
 te     = TransactionEncoder()
 onehot = te.fit(item).transform(item)
 df_fp  = pd.DataFrame(onehot, columns=te.columns_)
 
-freq     = fpgrowth(df_fp, min_support=FP_MIN_SUPPORT, use_colnames=True, max_len=3)
-rules_fp = association_rules(freq, metric="confidence", min_threshold=FP_MIN_CONFIDENCE)
+freq     = fpgrowth(df_fp, min_support=FP_MIN_SUPPORT, use_colnames=True, max_len=3)    #min support modifiable up
+rules_fp = association_rules(freq, metric="confidence", min_threshold=FP_MIN_CONFIDENCE)    #min confidence modifiable up
 
 sensor_freq = {}
-for itemset in freq["itemsets"]:
-    for item_str in itemset:
-        m = re.match(r"S(\d+)=", item_str)
+for itemset in freq["itemsets"]:    #every item returned by fpgrowth
+    for item_str in itemset:    #every item in itemset
+        m = re.match(r"S(\d+)=", item_str)  #m if item is SX=
         if m:
-            s = int(m.group(1)) - 1
-            sensor_freq[s] = sensor_freq.get(s, 0) + 1
+            s = int(m.group(1)) - 1 #correction py index
+            sensor_freq[s] = sensor_freq.get(s, 0) + 1  #counts number of sensor frequencies
 
-KEEP_IDX = sorted(sensor_freq, key=lambda x: -sensor_freq[x])[:18]
-print(f"Itemset frequenti: {len(freq)}  |  Sensori selezionati: {KEEP_IDX}")
+KEEP_IDX = sorted(sensor_freq, key=lambda x: -sensor_freq[x])[:18]  #keeps 18 most frequent sensors DO NOT RAISE TOO MUCH
+print(f"frequent itemsets: {len(freq)}  |  Selected sensors: {KEEP_IDX}")
 
 # --------------------------------------------------------------------------------
 # SPADE
 # --------------------------------------------------------------------------------
 
-print("SPADE pattern sequenziali")
+print("SPADE sequential patterns")
 
 
 from pycspade.helpers import spade, print_result
 
 transactions = [
-    [f"S{j+1}{val}" for j, val in enumerate(row) if j in KEEP_IDX]
+    [f"S{j+1}{val}" for j, val in enumerate(row) if j in KEEP_IDX]  #creates S1=HIGH where j is column
     for row in discrete_matrix
 ]
 
+#transforms S1=HIGH in 1 for SPADE
 vocab   = {}
 next_id = 1
 for itemset in transactions:
@@ -169,55 +170,55 @@ for itemset in transactions:
         if it not in vocab:
             vocab[it] = next_id
             next_id  += 1
-invvocab = {v: k for k, v in vocab.items()}
+invvocab = {v: k for k, v in vocab.items()} #reverse
 
 input_path = CSPADE_TMP / "cspade_input.txt"
 with open(input_path, "w", encoding="utf-8") as f:
     for seqid, start in enumerate(
-        range(0, len(transactions) - SPADE_WINDOW + 1, SPADE_STRIDE), start=1
+        range(0, len(transactions) - SPADE_WINDOW + 1, SPADE_STRIDE), start=1   #spade window and stride modifiable up
     ):
         window = transactions[start:start + SPADE_WINDOW]
         eid = 1
-        for itemset in window:
-            ids = sorted({vocab[it] for it in itemset if it in vocab})
+        for itemset in window:  #every itemset in window (timestamp)
+            ids = sorted({vocab[it] for it in itemset if it in vocab})  #item to number
             if not ids:
                 continue
-            f.write(f"{seqid} {eid} {len(ids)} " + " ".join(map(str, ids)) + "\n")
+            f.write(f"{seqid} {eid} {len(ids)} " + " ".join(map(str, ids)) + "\n")  #spade format on f
             eid += 1
 
 result = spade(filename=input_path.as_posix(), support=SPADE_SUPPORT, parse=True)
 
-def decode_step(step_ids, invvocab):
+def decode_step(step_ids, invvocab):    #for reading spade results we reconstruct items while keeping the connection
     decoded = []
     for iid in step_ids:
         raw = str(invvocab.get(iid, ""))
         m = re.match(r"S(\d+)(LOW|MID|HIGH)", raw)
         if m:
             decoded.append((m.group(2).lower(), int(m.group(1))))
-    return decoded
+    return decoded  #ex S1=HIGH ----> ("high", 1)
 
 spade_structured = []
 minedobjects = result.get("mined_objects", [])
 
-for obj in minedobjects:
+for obj in minedobjects:    #all patterns by SPADE
     s = str(obj)
-    if " - " not in s:
+    if " - " not in s:  #failsafe
         continue
     pat, sup = s.split(" - ")
     nums = re.findall(r"\d+", sup)
-    if not nums or int(nums[0]) < SPADE_MIN_COUNT:
+    if not nums or int(nums[0]) < SPADE_MIN_COUNT:  #count must be <
         continue
     groups = re.findall(r"\((.*?)\)", pat)
     steps  = []
-    for g in groups:
+    for g in groups:        #finds groups creates patterns
         toks = re.split(r"[,\s]+", g.strip())
         ids  = [int(t) for t in toks if t.isdigit()]
         if ids:
             steps.append(ids)
-    if len(steps) >= 2 and len(spade_structured) < 100:
+    if len(steps) >= 2 and len(spade_structured) < 100: #must be >2 and first 100 DO NOT INCREASE
         spade_structured.append(steps)
 
-print(f"Pattern SPADE estratti: {len(spade_structured)}")
+print(f"Pattern SPADE extracted: {len(spade_structured)}")
 
 # --------------------------------------------------------------------------------
 # ILP — ALEPH
@@ -231,6 +232,7 @@ print("ILP rule induction")
 ALEPH_DIR = OUT_DIR / "ALEPH"
 ALEPH_DIR.mkdir(parents=True, exist_ok=True)
 
+#various aleph requirements
 def write_aleph_files(discrete_matrix, keep_idx, out_dir,
                       spade_structured, invvocab,
                       X_phys=None,
@@ -248,21 +250,23 @@ def write_aleph_files(discrete_matrix, keep_idx, out_dir,
     indices = np.linspace(0, len(discrete_matrix) - 1, max_timesteps, dtype=int)
     dm = discrete_matrix[indices]
     T2, _ = dm.shape
-    print(f"Aleph lavora su {T2} timestep (di {len(discrete_matrix)} totali)")
+    print(f"Aleph works on {T2} timestep (of {len(discrete_matrix)} total)")
 
     bg_lines = []
 
+#aleph variables
     bg_lines += [
         ":- use_module(library(aleph)).",
         ":- aleph.",
-        ":- aleph_set(nodes,8000).",                #Numero nodi albero di ricerca, si può aumnetare ma non troppo in confronto agli altri valori
-        ":- aleph_set(search,heuristic).",          #tipo ricerca NON CAMBIARE
-        ":- aleph_set(minpos,3).",                  #minimo esempi positivi
-        ":- aleph_set(noise,2).",                   #max esempi negativi
-        ":- aleph_set(clauselength,6).",            #max letterali a sx della regola, NON AUMENTARE OLTRE 8, RALLENTA
+        ":- aleph_set(nodes,8000).",                #number of nodes in the search tree, can be raised but not too much in respect to other values
+        ":- aleph_set(search,heuristic).",          #type of search DO NOT CHANGE
+        ":- aleph_set(minpos,3).",                  #minimum of positive examples
+        ":- aleph_set(noise,2).",                   #maximum of negative examples
+        ":- aleph_set(clauselength,6).",            #maximum literals sx of the rule, DO NOT RAISE OVER 8, SLOWS DOWN TOO MUCH
         "",
     ]
 
+#variuous rules structures
     for t in range(1, T2):
         bg_lines.append(f"next({t},{t+1}).")
     bg_lines.append("")
@@ -296,7 +300,7 @@ def write_aleph_files(discrete_matrix, keep_idx, out_dir,
         bg_lines.append(f"{pname}(T) :- " + ", ".join(body_atoms) + ".")
     bg_lines.append("")
 
-    #varie costruzioni delle regole PER MODIFICARE STRUTTURA DELLE REGOLE MODIFICA QUI, DETERMINATION E MODEB
+    #various construction for the rules TO MODIFY RULE STRUCTURE CHANGE HERE, DETERMINATION E MODEB
     bg_lines.append(":- modeh(*,future_val(+int)).")
     bg_lines.append("")
     bg_lines.append(":- modeb(*,within_h(+int,-int)).")
@@ -319,15 +323,15 @@ def write_aleph_files(discrete_matrix, keep_idx, out_dir,
 
     (out_dir / "bg.b").write_text("\n".join(bg_lines), encoding="utf-8")
 
-    # Esempi positivi: drop feature fisica entro H passi
+    # Positive examples: drop physical feature whiting H steps
     positives = set()
     if X_phys is not None:
         X_phys_trim = X_phys[indices]
         col = target_phys_col
         col_range = X_phys[:, col].max() - X_phys[:, col].min()
         abs_threshold = drop_threshold * col_range
-        print(f"  Target fisico: col {col}  range [{X_phys_trim[:,col].min():.3f}, {X_phys_trim[:,col].max():.3f}]")
-        print(f"  col_range={col_range:.3f}  abs_threshold={abs_threshold:.4f}")
+        print(f"physical target: col {col}  range [{X_phys_trim[:,col].min():.3f}, {X_phys_trim[:,col].max():.3f}]")
+        print(f"col_range={col_range:.3f}  abs_threshold={abs_threshold:.4f}")
         for t in range(T2 - H):
             val_now = X_phys_trim[t, col]
             for k in range(1, H + 1):
@@ -355,11 +359,11 @@ def write_aleph_files(discrete_matrix, keep_idx, out_dir,
     else:
         neg_times = candidate_negs
 
-    print(f"Esempi positivi: {len(positives)}  negativi: {len(neg_times)}")
+    print(f"Positive examples: {len(positives)}  negative: {len(neg_times)}")
     if len(positives) < 3:
-        print(" meno di 3 positivi, Aleph non trovera' nulla. Abbassa DROP_THRESHOLD.")
+        print(" less than 3 positives, Aleph won't find anything. lower DROP_THRESHOLD.")
     if len(positives) > T2 * 0.3:
-        print(" positivi >30%, probabile bug nel calcolo del drop.")
+        print(" positive examples >30%, bug in the drop calculation.")
 
     pos_lines = [":- begin_in_pos."] + [f"future_val({t})." for t in sorted(positives)] + [":- end_in_pos."]
     neg_lines = [":- begin_in_neg."] + [f"future_val({t})." for t in neg_times] + [":- end_in_neg."]
@@ -383,7 +387,7 @@ aleph_dir = write_aleph_files(
     max_spade_in_modeb=MAX_SPADE_IN_MODEB,
 )
 
-# Lancia Aleph via WSL
+# Aleph via WSL
 aleph_wsl    = str(aleph_dir).replace("C:\\", "/mnt/c/").replace("\\", "/")
 cmd          = ["wsl", "bash", "-c", f"cd {aleph_wsl} && swipl exp.pl"]
 result_aleph = subprocess.run(cmd, capture_output=True, text=True)
@@ -392,7 +396,7 @@ aleph_output = result_aleph.stdout
 print(result_aleph.stdout)
 
 # --------------------------------------------------------------------------------
-# SALVA DATI
+# SAVE DATA
 # --------------------------------------------------------------------------------
 
 with open(OUT_DIR / "spade_structured.pkl", "wb") as f:

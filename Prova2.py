@@ -2,14 +2,14 @@
 
 STAGE A
 
-Caricamento cicli batteria (MATR dataset) (train + test, sono divisi)
-Estrazione 24 feature per ciclo (6 segnali su 4 statistiche)
-Normalizzazione min-max calcolata SOLO su train applicata a entrambi
+Loading battery cycles (MATR dataset) (train + test, separated)
+Extraction of 24 features per cycle (6 signals out of 4 statistics)
+Min-max normalization calculated ONLY on the train and applied to both
 Sliding window
-Spazializzazione griglia 16×16
-Evoluzione dCNN binaria (vettorizzata con convoluzione 2d)
-Decodifica con pseudoinversa
-Salva Z_train Z_test meta X_normalized
+16×16 grid spatialization
+Binary dCNN evolution (vectorized with 2D convolution)
+Pseudoinverse decoding
+Save Z_train Z_test meta X_normalized
 
 
 --------------------------------------------------------------------------------
@@ -32,15 +32,15 @@ random.seed(SEED)
 np.random.seed(SEED)
 
 # --------------------------------------------------------------------------------
-# PERCORSI
+# PATHS
 # --------------------------------------------------------------------------------
 
 DATA_DIR = Path(r"F:\path\to\save\processed\data")
 OUT_DIR  = Path(r"C:\Users\Aless\PycharmProjects\Demo1\OUTPUT")
 OUT_DIR.mkdir(parents=True, exist_ok=True)
 
-# Split ufficiale MATR Primary (MATRPrimaryTestTrainTestSplitter)
-# Da: BatteryML/train_test_split/matr_split.py
+# follows official split MATR Primary (MATRPrimaryTestTrainTestSplitter)
+# from: BatteryML/train_test_split/matr_split.py
 TRAIN_IDS = [
     'b1c1',  'b1c3',  'b1c5',  'b1c7',  'b1c11', 'b1c15',
     'b1c17', 'b1c19', 'b1c21', 'b1c24', 'b1c26', 'b1c28',
@@ -58,11 +58,11 @@ TEST_IDS = [
     'b2c12', 'b2c14', 'b2c18', 'b2c20', 'b2c22', 'b2c24',
     'b2c26', 'b2c28', 'b2c30', 'b2c32', 'b2c34', 'b2c36',
     'b2c38', 'b2c40', 'b2c42', 'b2c44', 'b2c46'
-    # b2c1 escluso come da nota nel paper (outlier), forse escludere altri? non so
+    # b2c1 excluded as per the paper (outlier), perhaps exclude others? I don't know
 ]
 
 # --------------------------------------------------------------------------------
-# PARAMETRI
+# PARAMETERS
 # --------------------------------------------------------------------------------
 
 L        = 8
@@ -71,9 +71,9 @@ H        = 16
 W        = 16
 K_STEPS  = 4
 
-# Limita il numero di celle per velocizzare se None = tutte
-MAX_CELLS_TRAIN = 1
-MAX_CELLS_TEST  = 2
+# LIMIT NUMBER OF CELLS TO SPEED UP, IF NONE=ALL
+MAX_CELLS_TRAIN = 4
+MAX_CELLS_TEST  = 4
 
 A_AE = np.array([
     [ 0.5,  1.0,  0.5],
@@ -108,7 +108,7 @@ def summarize(v):
     return [float(np.mean(a)), float(np.min(a)), float(np.max(a)), float(a[-1])]
 
 # --------------------------------------------------------------------------------
-# CARICAMENTO CICLI
+# LOAD CYCLES
 # --------------------------------------------------------------------------------
 
 
@@ -129,19 +129,19 @@ test_files  = [DATA_DIR / f"MATR_{cid}.pkl" for cid in TEST_IDS
 if MAX_CELLS_TEST:  test_files  = test_files[:MAX_CELLS_TEST]
 
 
-print(f"Train files: {len(train_files)} celle")
+print(f"Train files: {len(train_files)} cells")
 for f in train_files:
     print(f"  {Path(f).name}")
-print(f"Test files:  {len(test_files)} celle")
+print(f"Test files:  {len(test_files)} cells")
 for f in test_files:
     print(f"  {Path(f).name}")
 
 cycles_train = load_cycles(train_files)
 cycles_test  = load_cycles(test_files)
-print(f"\nCicli train: {len(cycles_train)}  |  Cicli test: {len(cycles_test)}")
+print(f"\nTrain cycles: {len(cycles_train)}  |  Test Cycles: {len(cycles_test)}")
 
 # --------------------------------------------------------------------------------
-# ESTRAZIONE 24 FEATURE
+# EXTRACTION OF 24 FEATURES
 # --------------------------------------------------------------------------------
 
 def extract_features(cycles):
@@ -159,7 +159,7 @@ X_test_raw  = extract_features(cycles_test)
 print(f"\nX_train_raw: {X_train_raw.shape}  X_test_raw: {X_test_raw.shape}")
 
 # --------------------------------------------------------------------------------
-# NORMALIZZAZIONE dei min/max calcolati SOLO su train (applicati anche a test)
+# NORMALIZATION of min/max calculated ONLY on train (applied on test)
 # --------------------------------------------------------------------------------
 
 X_min = X_train_raw.min(axis=0, keepdims=True)
@@ -189,114 +189,115 @@ Xw_test  = make_windows(X_test,  L=L, stride=STRIDE)
 print(f"Xw_train: {Xw_train.shape}  Xw_test: {Xw_test.shape}")
 
 # --------------------------------------------------------------------------------
-# SPAZIALIZZAZIONE crea  griglia 16×16
+# SPATIALIZATION creates grid 16×16
 # --------------------------------------------------------------------------------
 
 def spatialize(window_lc, H, W):
-    flat   = window_lc.reshape(-1)
-    target = H * W
-    if flat.size < target:
+    flat   = window_lc.reshape(-1)  #flattens in 1D vector
+    target = H * W      #target shape
+    if flat.size < target:  #if less then target repeats until target
         reps  = int(np.ceil(target / flat.size))
         flat2 = np.tile(flat, reps)[:target]
     else:
         flat2 = flat[:target]
-    return flat2.reshape(H, W).astype(np.float32)
+    return flat2.reshape(H, W).astype(np.float32)   #tranforms and converts to float
 
-grids_train = np.stack([spatialize(Xw_train[i], H, W) for i in range(len(Xw_train))], axis=0)
+grids_train = np.stack([spatialize(Xw_train[i], H, W) for i in range(len(Xw_train))], axis=0)   #train and test
 grids_test  = np.stack([spatialize(Xw_test[i],  H, W) for i in range(len(Xw_test))],  axis=0)
 
 # --------------------------------------------------------------------------------
-# EVOLUZIONE dCNN BINARIA  vectorizzata con convolve 2d
+# EVOLUTION dCNN BINARY  vectorized with convolution 2d
 # --------------------------------------------------------------------------------
 
-# Kernel di torch
-_kernel_A = torch.tensor(A_AE).unsqueeze(0).unsqueeze(0)  # (1,1,3,3)
-_kernel_B = torch.tensor(B_AE).unsqueeze(0).unsqueeze(0)  # (1,1,3,3)
+# torch kernel
+_kernel_A = torch.tensor(A_AE).unsqueeze(0).unsqueeze(0)  # converts original arrays in pytorch (1,1,3,3)
+_kernel_B = torch.tensor(B_AE).unsqueeze(0).unsqueeze(0)
 
 
-#evoluzione dcnn binaria
-def compute_Z(grids):
+#evolution binary dcnn
+def compute_Z(grids):       #binary fingerprint
 
     N = len(grids)
     u = torch.tensor(grids, dtype=torch.float32)  # (N,16,16)
 
-    # Normalizza ogni griglia in [0,1]
+    # normalize every grid in [0,1]
     g_min = u.flatten(1).min(1).values[:, None, None]
     g_max = u.flatten(1).max(1).values[:, None, None]
     u = (u - g_min) / (g_max - g_min + 1e-8)
 
-    # Stato iniziale binario
+    # initial binary state
     u_mean = u.flatten(1).mean(1)[:, None, None]
     x = torch.where(u >= u_mean, torch.ones_like(u), -torch.ones_like(u))
 
-    # Conv2d vuole (N,C,H,W)
+    # Conv2d --------> needs (N,C,H,W)
     u_ = u.unsqueeze(1)   # (N,1,16,16)
 
-    for _ in range(K_STEPS):
-        x_ = x.unsqueeze(1)
-        feedback    = F.conv2d(x_, _kernel_A, padding=1).squeeze(1)
-        feedforward = F.conv2d(u_, _kernel_B, padding=1).squeeze(1)
-        total = feedback + feedforward + Z_BIAS_AE
-        s = torch.sign(total)
-        x = torch.where(s != 0, s, torch.ones_like(s))
+    for _ in range(K_STEPS):    #repeats evolution for K steps 4 arbit
+        x_ = x.unsqueeze(1) #channel dimensions
+        feedback    = F.conv2d(x_, _kernel_A, padding=1).squeeze(1) #applies kernel A to x
+        feedforward = F.conv2d(u_, _kernel_B, padding=1).squeeze(1) #applies kernel B to x
+        total = feedback + feedforward + Z_BIAS_AE  #sum
+        s = torch.sign(total)   #applies cutoff
+        x = torch.where(s != 0, s, torch.ones_like(s))  #swaps 0 to have binary values
 
     return x.reshape(N, -1).numpy()
 
 
 
 Z_train = compute_Z(grids_train)
-print(f"Z_train: {Z_train.shape}  valori unici: {np.unique(Z_train)}")
-
+print(f"Z_train: {Z_train.shape}  unique values: {np.unique(Z_train)}")
 
 Z_test  = compute_Z(grids_test)
-print(f"Z_test:  {Z_test.shape}   valori unici: {np.unique(Z_test)}")
+print(f"Z_test:  {Z_test.shape}   unique values: {np.unique(Z_test)}")
 
 # --------------------------------------------------------------------------------
-# DECODIFICA ONE-SHOT (pseudoinversa di moore)  //SOLO SU TRAIN//
+# ONE-SHOT DECODING (moore pseudoinverse)  //ONLY ON TRAIN//
 # --------------------------------------------------------------------------------
 
-N_train = Z_train.shape[0]
-Y_train = Xw_train.reshape(N_train, -1).astype(np.float32)
-Z1_train = np.concatenate([Z_train, np.ones((N_train, 1), dtype=np.float32)], axis=1)
-W_dec    = np.linalg.pinv(Z1_train) @ Y_train
+N_train = Z_train.shape[0] #Z train = dcnn output, binary fingerprint
+Y_train = Xw_train.reshape(N_train, -1).astype(np.float32)  #original data
+Z1_train = np.concatenate([Z_train, np.ones((N_train, 1), dtype=np.float32)], axis=1)   #adding bias
+W_dec    = np.linalg.pinv(Z1_train) @ Y_train   #calculate pseudoinverse Z to Y
 
-# Ricostruzione train
+# train reconstruction
 Y_hat_train  = Z1_train @ W_dec
-Xw_hat_train = Y_hat_train.reshape(N_train, L, C)
+Xw_hat_train = Y_hat_train.reshape(N_train, L, C)   #original LxC
 
-# Ricostruzione test
+# test reconstruction
 N_test   = Z_test.shape[0]
 Z1_test  = np.concatenate([Z_test, np.ones((N_test, 1), dtype=np.float32)], axis=1)
-Y_hat_test   = Z1_test @ W_dec
+Y_hat_test   = Z1_test @ W_dec  #applies decoder created on train
 Xw_hat_test  = Y_hat_test.reshape(N_test, L, C)
 
 # --------------------------------------------------------------------------------
-# RICOSTRUZIONE SEGNALE
+# REBUILD SIGNAL unifying all reconstructions
 # --------------------------------------------------------------------------------
 
 def overlap_add_weighted(Xw_hat, T, L, stride):
-    N2, L2, C2 = Xw_hat.shape
-    w    = 1.0 - np.abs(np.linspace(-1, 1, L2)).astype(np.float32)
-    w   /= (w.sum() + 1e-8)
+    N2, L2, C2 = Xw_hat.shape   #n,dimensions,features
+    w    = 1.0 - np.abs(np.linspace(-1, 1, L2)).astype(np.float32)  #gives more weight to borders, to mitigate errors or padding
+    w   /= (w.sum() + 1e-8) #bias
     X_hat = np.zeros((T, C2), dtype=np.float32)
     wsum  = np.zeros((T, 1),  dtype=np.float32)
-    for i in range(N2):
-        s = i * stride
-        e = s + L2
-        X_hat[s:e] += Xw_hat[i] * w[:, None]
-        wsum[s:e]  += w[:, None]
-    return X_hat / (wsum + 1e-8)
 
-X_hat_train = overlap_add_weighted(Xw_hat_train, T=T_train, L=L, stride=STRIDE)
-X_hat_test  = overlap_add_weighted(Xw_hat_test,  T=T_test,  L=L, stride=STRIDE)
+    for i in range(N2): #all windows
+        s = i * stride  #start
+        e = s + L2  #end
+        X_hat[s:e] += Xw_hat[i] * w[:, None]    #adds window
+        wsum[s:e]  += w[:, None]    #adds weights
+    return X_hat / (wsum + 1e-8)    #divides by total weight
+
+X_hat_train = overlap_add_weighted(Xw_hat_train, T=T_train, L=L, stride=STRIDE) #all train
+X_hat_test  = overlap_add_weighted(Xw_hat_test,  T=T_test,  L=L, stride=STRIDE) #all test
+
 
 mse_train = np.mean((X_train - X_hat_train) ** 2)
 mse_test  = np.mean((X_test  - X_hat_test)  ** 2)
-print(f"\nMSE ricostruzione train: {mse_train:.6f}")
-print(f"MSE ricostruzione test:  {mse_test:.6f}")
+print(f"\nMSE reconstruction train: {mse_train:.6f}")
+print(f"MSE reconstruction test:  {mse_test:.6f}")
 
 # --------------------------------------------------------------------------------
-# VISUALIZZAZIONE
+# VISUALIZATION
 # --------------------------------------------------------------------------------
 
 feat_idx = 20
@@ -316,7 +317,7 @@ plt.savefig(str(OUT_DIR / "stage_a_reconstruction.png"), dpi=120)
 plt.show()
 
 # --------------------------------------------------------------------------------
-# SALVA DATI
+# SAVE DATA
 # --------------------------------------------------------------------------------
 
 with open(OUT_DIR / "Z_train.pkl", "wb") as f:
@@ -325,7 +326,7 @@ with open(OUT_DIR / "Z_train.pkl", "wb") as f:
 with open(OUT_DIR / "Z_test.pkl", "wb") as f:
     pickle.dump(Z_test, f)
 
-# Z.pkl = Z_train per compatibilità con Stage B che usa Z.pkl
+# Z.pkl = Z_train for compatibility with Stage B that uses Z.pkl
 with open(OUT_DIR / "Z.pkl", "wb") as f:
     pickle.dump(Z_train, f)
 
@@ -353,9 +354,9 @@ meta = {
 with open(OUT_DIR / "meta.pkl", "wb") as f:
     pickle.dump(meta, f)
 
-print(f"Z_train.pkl          shape={Z_train.shape}  (binario {{-1,+1}})")
-print(f"Z_test.pkl           shape={Z_test.shape}   (binario {{-1,+1}})")
-print(f"Z.pkl                shape={Z_train.shape}  (= Z_train, per Stage B)")
+print(f"Z_train.pkl          shape={Z_train.shape}  (binary {{-1,+1}})")
+print(f"Z_test.pkl           shape={Z_test.shape}   (binary {{-1,+1}})")
+print(f"Z.pkl                shape={Z_train.shape}  (= Z_train, for stage B)")
 print(f"X_normalized.pkl     shape={X_train.shape}")
 print(f"X_normalized_test.pkl shape={X_test.shape}")
 print(f"meta.pkl             N_train={N_train}  N_test={N_test}")

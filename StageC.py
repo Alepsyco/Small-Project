@@ -1,10 +1,10 @@
 """
 
-econdo dCNN  (template diversi da Stage A)
-Design matrix X dai reservoir states binari
-85% confidence filter sulle regole Aleph
-SAT sanity filter  rimuove regole subsunte
-penalty matrix R dalle regole filtrate
+second dCNN  (using different templates from stage A)
+Design matrix X from binary reservoir states
+85% confidence filter on aleph rules
+SAT sanity filter removes duplicate rules
+penalty matrix R for filtered rules
 closed-form formula W = (X'X + λR)^-1 X'y
 ASP zero-violation check via clingo
 Inference edge-device
@@ -23,7 +23,7 @@ import torch.nn.functional as F
 from pathlib import Path
 
 # --------------------------------------------------------------------------------
-# COSTANTI (per dCNN)
+# Constants (for dCNN)
 # --------------------------------------------------------------------------------
 
 H_GRID          = 16
@@ -38,7 +38,7 @@ CONFIDENCE_THR  = 0.60
 
 OUT_DIR = Path(r"C:\Users\Aless\PycharmProjects\Demo1\OUTPUT")
 
-# Template Stage C — diversi da Stage A
+# Template Stage C — different from Stage A
 A_C = np.array([
     [ 0.3,  0.6,  0.3],
     [ 0.6, -2.4,  0.6],
@@ -57,10 +57,10 @@ _kernel_A_C = torch.tensor(A_C).unsqueeze(0).unsqueeze(0)
 _kernel_B_C = torch.tensor(B_C).unsqueeze(0).unsqueeze(0)
 
 # --------------------------------------------------------------------------------
-# SECONDO dCNN
+# SECOND dCNN, same as stage A but representation created is used for forecasting
 # --------------------------------------------------------------------------------
 
-#Singola finestra usata per inferenza futura
+#Single window used for future inference
 def evolve_reservoir_C(g0_float: np.ndarray, K_steps: int) -> np.ndarray:
     u = torch.tensor(g0_float, dtype=torch.float32).unsqueeze(0)
     g_min, g_max = u.min(), u.max()
@@ -94,7 +94,7 @@ def build_design_matrix(Z: np.ndarray) -> tuple:
         s = torch.sign(total)
         x = torch.where(s != 0, s, torch.ones_like(s))
     reservoir_states = x.reshape(N, -1).numpy().astype(np.float32)
-    print(f"Reservoir C valori unici: {np.unique(reservoir_states)}  ← deve essere [-1. 1.]")
+    print(f"Reservoir C unique values: {np.unique(reservoir_states)}  ← must be [-1. 1.]")
     X_design = np.concatenate(
         [reservoir_states, np.ones((N, 1), dtype=np.float32)], axis=1
     )
@@ -102,7 +102,7 @@ def build_design_matrix(Z: np.ndarray) -> tuple:
 
 
 # --------------------------------------------------------------------------------
-# DISCRETIZZAZIONE (replica Stage B per costruire discrete_matrix_test)
+# DISCRETIZATION (replicates Stage B to construct discrete_matrix_test)
 # --------------------------------------------------------------------------------
 
 def discretize_series_running(series, window=50):
@@ -134,27 +134,27 @@ def build_discrete_matrix(Z: np.ndarray, disc_window: int = 50) -> np.ndarray:
 
 
 # --------------------------------------------------------------------------------
-# 2. PARSING REGOLE ALEPH
+# PARSING RULES ALEPH
 # --------------------------------------------------------------------------------
 
-#estrae regole uniche
+#extract unique rules
 def parse_aleph_rules(rules_text: str) -> list:
-    theory_blocks = list(re.finditer(r'\[theory\](.*?)(?=\[Training set|\Z)',
+    theory_blocks = list(re.finditer(r'\[theory\](.*?)(?=\[Training set|\Z)',   #rules are written here
                                      rules_text, re.DOTALL))
     if not theory_blocks:
-        print("WARN Nessun blocco theory trovato")
+        print("WARN No theory block founds")
         return []
     theory_text = theory_blocks[-1].group(1)
-    print(f"Blocco theory ({len(theory_text)} chars)")
+    print(f"Theory block ({len(theory_text)} chars)")
 
     parsed = []
     seen   = set()
-    for match in re.finditer(r"future_val\(\w+\)\s*:-\s*(.+?)\.", theory_text, re.DOTALL):
+    for match in re.finditer(r"future_val\(\w+\)\s*:-\s*(.+?)\.", theory_text, re.DOTALL):  #all rules like future_val ecc ecc
         body_str = match.group(1).strip().replace("\n", " ")
-        if body_str in seen:
+        if body_str in seen:    #no duplicates
             continue
         seen.add(body_str)
-        rule = {"body_str": body_str, "body_patterns": [], "body_atoms": []}
+        rule = {"body_str": body_str, "body_patterns": [], "body_atoms": []}    #extracts pattern with lowmidhigh and within_h valid
         for pid in re.findall(r"pattern_(\d+)", body_str):
             rule["body_patterns"].append(int(pid))
         for pred, sensor, var in re.findall(r"(high|mid|low)\(s(\d+),(\w+)\)", body_str):
@@ -163,20 +163,20 @@ def parse_aleph_rules(rules_text: str) -> list:
             rule["body_atoms"].append({"pred": "within_h", "var_from": va, "var_to": vb})
         if rule["body_patterns"] or rule["body_atoms"]:
             parsed.append(rule)
-            print(f"Regola: {body_str}")
-    return parsed
+            print(f"Rule: {body_str}")
+    return parsed   #uniqued and parsed rules
 
 
 # --------------------------------------------------------------------------------
 # CONFIDENCE FILTER 85%
-#    Paper: "We keep rules that clear an 85% confidence bar on held-out data" ------> NON RISPETTATO, SPIEGATO PERCHE' SU PAPER
+#    Paper: "We keep rules that clear an 85% confidence bar on held-out data" ------> NOT RESPECTYED, EXPLAINED WHY ON THE PAPER
 # --------------------------------------------------------------------------------
 
 def filter_rules_confidence(rules, discrete_matrix, X_phys,
                             target_phys_col, drop_threshold, H, threshold=0.85):
     N = discrete_matrix.shape[0]
 
-    positives_held = set()
+    positives_held = set()  #creates set of rules that respect drop treshold in H steps
     for t in range(N - H):
         val_now = X_phys[t, target_phys_col]
         for k in range(1, H + 1):
@@ -186,7 +186,7 @@ def filter_rules_confidence(rules, discrete_matrix, X_phys,
                 positives_held.add(t)
                 break
 
-    kept = []
+    kept = []   #keeps rules that are active while we have positive examples or negative examples
     for rule in rules:
         pos_hit = neg_hit = 0
         for i in range(N - H):
@@ -208,7 +208,7 @@ def filter_rules_confidence(rules, discrete_matrix, X_phys,
             rule["confidence"] = conf
             kept.append(rule)
 
-    print(f"Regole post-filtro: {len(kept)}/{len(rules)}")
+    print(f"Post filter rules: {len(kept)}/{len(rules)}")
     return kept
 
 
@@ -218,7 +218,7 @@ def filter_rules_confidence(rules, discrete_matrix, X_phys,
 
 def sat_sanity_filter(rules: list) -> list:
 
-#Rimuove regole subsunte tipo se body(A) sottoinsieme body(B) e conf(A) >= conf(B) allora B è più specifica ma meno generale quindi rimuove B.
+#Removes redundant rules like if body(A) subset body(B) and conf(A) >= conf(B) then B is more specific but less general so remove B.
 
     if not rules:
         return rules
@@ -232,7 +232,7 @@ def sat_sanity_filter(rules: list) -> list:
                 atoms.add(f"within_h({atom['var_from']},{atom['var_to']})")
         for pid in rule["body_patterns"]:
             atoms.add(f"pattern_{pid}")
-        return atoms
+        return atoms    #extracts all atoms for all rules
 
     filtered = []
     for i, rule_i in enumerate(rules):
@@ -242,22 +242,22 @@ def sat_sanity_filter(rules: list) -> list:
             if i == j:
                 continue
             atoms_j = get_atoms(rule_j)
-            if atoms_j < atoms_i:
+            if atoms_j < atoms_i:   #if atoms j are more than atom i then subsunte true and we eliminate it
                 subsumed = True
                 break
         if not subsumed:
             filtered.append(rule_i)
 
-    print(f"Regole post sanity: {len(filtered)}/{len(rules)} ")
+    print(f"Post sanity rules: {len(filtered)}/{len(rules)} ")
     return filtered
 
 
 # --------------------------------------------------------------------------------
-# PENALTY MATRIX R (Penalizza rule breaking)
+# PENALTY MATRIX R (penalizes rule breaking)
 # --------------------------------------------------------------------------------
 
 def _check_atom(atom, discrete_window, t, t_next):
-    lab_map = {"high": "HIGH", "mid": "MID", "low": "LOW"}
+    lab_map = {"high": "HIGH", "mid": "MID", "low": "LOW"}  #maps high to HIGH ecc
     pred = atom["pred"]
     if pred in ("high", "mid", "low"):
         s_idx = atom["sensor"] - 1
@@ -270,16 +270,16 @@ def _check_atom(atom, discrete_window, t, t_next):
 
 
 def _rule_active(rule, discrete_window, H):
-    L_win = discrete_window.shape[0]
+    L_win = discrete_window.shape[0]    #lenght of window
     for t in range(L_win):
         for h in range(1, H + 1):
             t_next = t + h
             if t_next >= L_win:
                 continue
-            ok = all(_check_atom(atom, discrete_window, t, t_next)
+            ok = all(_check_atom(atom, discrete_window, t, t_next)  #verifies that all atoms of the rule are correct simultaniously
                      for atom in rule["body_atoms"])
             if ok:
-                return True
+                return True #active rule
     return False
 
 
@@ -290,26 +290,26 @@ def build_penalty_matrix(aleph_rules, discrete_matrix, X_fit,
     N_fit  = X_fit.shape[0]
     R      = np.zeros((D_feat, D_feat), dtype=np.float32)
 
-    for ridx, rule in enumerate(aleph_rules):
-        mask = np.zeros(N_fit, dtype=bool)
-        for i in range(N_fit):
-            start = i * stride
-            end   = start + L
+    for ridx, rule in enumerate(aleph_rules):   #all aleph rules
+        mask = np.zeros(N_fit, dtype=bool)  #samples that activate rule
+        for i in range(N_fit):  #all samples
+            start = i * stride  #in current window
+            end   = start + L   #until end
             if end > discrete_matrix.shape[0]:
-                continue
+                continue #failsafe
             win = discrete_matrix[start:end]
             if rule["body_atoms"]:
                 if _rule_active(rule, win, H):
-                    mask[i] = True
+                    mask[i] = True  #active sample if rules uses normal atoms and is active
             elif rule["body_patterns"]:
-                all_active = True
+                all_active = True   #if spade atoms all true
                 for pid in rule["body_patterns"]:
                     if pid >= len(spade_structured):
-                        all_active = False
+                        all_active = False  #if required pattern does not exist fail
                         break
-                    pattern = spade_structured[pid]
+                    pattern = spade_structured[pid] #load structured pattern
                     found   = False
-                    for t in range(win.shape[0] - len(pattern) + 1):
+                    for t in range(win.shape[0] - len(pattern) + 1):    #takes one part of the pattern, verifies that ex LOW is actually LOW
                         ok = True
                         for step_i, step_ids in enumerate(pattern):
                             for iid in step_ids:
@@ -322,45 +322,45 @@ def build_penalty_matrix(aleph_rules, discrete_matrix, X_fit,
                                         ok = False
                                         break
                             if not ok:
-                                break
+                                break   #fail
                         if ok:
-                            found = True
+                            found = True    #notfail
                             break
                     if not found:
-                        all_active = False
+                        all_active = False  #if on pattern fails = fail
                         break
                 if all_active:
-                    mask[i] = True
+                    mask[i] = True  #notfail
 
-        n = mask.sum()
-        print(f"Regola {ridx+1}: {n}/{N_fit} finestre attive")
+        n = mask.sum()  #how many activate rule
+        print(f"Rules {ridx+1}: {n}/{N_fit} windows active")
         if n > 0:
-            X_r = X_fit[mask]
-            R  += (X_r.T @ X_r) / N_fit
+            X_r = X_fit[mask]   #if rule in mask
+            R  += (X_r.T @ X_r) / N_fit #add weigh to penalty matrix
 
     return R
 
 
 # --------------------------------------------------------------------------------
-# CLOSED FORM READOUT per "allenare" test set
+# CLOSED FORM READOUT to "train" test set
 # --------------------------------------------------------------------------------
 
 def solve_readout(X_fit, y_fit, R, lam):
     XtX = X_fit.T @ X_fit
-    XtY = X_fit.T @ y_fit          # ← aggiunto qui
-    scale = np.trace(XtX) / (np.trace(R) + 1e-8)
+    XtY = X_fit.T @ y_fit
+    scale = np.trace(XtX) / (np.trace(R) + 1e-8)    #scale to counterbalance too much penalty
     A = XtX + lam * (R * scale)
     W_out, _, _, _ = np.linalg.lstsq(A, XtY, rcond=None)
     return W_out.astype(np.float32)
 
-
+#formula chosen to evade backprop
 
 # --------------------------------------------------------------------------------
 # ASP ZERO-VIOLATION CHECK
-# Paper: "never violates a single mined rule during months-long test runs" -----> NON RISPETTATO, SPIEGATO PERCHE' IN PAPER
+# Paper: "never violates a single mined rule during months-long test runs" -----> NOT RESPECTED, WRITE WHY ON THE PAPER
 # --------------------------------------------------------------------------------
 
-#Costruisce programma ASP dalle regole filtrate
+#Builds ASP program from remaining rules
 def build_asp_program(rules: list) -> str:
     lines = ["ASP Rule Program"]
     for rule in rules:
@@ -383,14 +383,14 @@ def check_zero_violations(predictions: np.ndarray,
     active_total   = 0
 
     for i in range(N):
-        # Finestra discreta test
+        # discrete window test
         start = i * STRIDE
         end   = start + L
         if end > discrete_matrix.shape[0]:
             continue
         win = discrete_matrix[start:end]
 
-        # Verifica se almeno una regola è attiva
+        # Verifies if at least one rule is active
         rule_fires = False
         for rule in rules:
             if rule["body_atoms"] and _rule_active(rule, win, horizon):
@@ -402,18 +402,18 @@ def check_zero_violations(predictions: np.ndarray,
             pred_val  = float(predictions[i].flat[0] if hasattr(predictions[i], 'flat') else predictions[i])
             curr_val  = float(X_phys[i, target_phys_col]) if i < len(X_phys) else pred_val
             future_val = float(X_phys[i + HORIZON, target_phys_col]) if i + HORIZON < len(X_phys) else curr_val
-            # Violazione: regola dice DROP ma predizione è >= valore attuale cioè il modello NON prevede un drop quando la regola dice che ci sarà
+            # Violations: rule says DROP but prediction is >= actual value, the model does NOT predict a drop when the rule says there will be one
             if pred_val >= curr_val:
                 violations += 1
     rate = violations / max(active_total, 1)
-    print(f"Finestre con regola attiva: {active_total}/{N}")
-    print(f"Violazioni: {violations}  rate={rate:.4f}")
-    print(f"{'zero-violation OK' if violations == 0 else 'WARN: violazioni presenti NOT OK'}")
+    print(f"Windows with active rules: {active_total}/{N}")
+    print(f"violations: {violations}  rate={rate:.4f}")
+    print(f"{'zero-violation OK' if violations == 0 else 'WARN: violations present NOT OK'}")
     return {"violations": violations, "active_total": active_total, "rate": rate}
 
 
 # --------------------------------------------------------------------------------
-# INFERENZA PER PREDIZIONE VALORI FUTURI
+# INFERENCE FOR FUTURE PREDICTIONS
 # --------------------------------------------------------------------------------
 
 def predict_next(z_window: np.ndarray, W_out: np.ndarray) -> np.ndarray:
@@ -426,14 +426,14 @@ def predict_next(z_window: np.ndarray, W_out: np.ndarray) -> np.ndarray:
 
 
 # --------------------------------------------------------------------------------
-# MAIN per output vari -----> per modificare in console, da mettere su paper
+# MAIN for various outputs -----> to modify in console, for eventual paper screenshots
 # --------------------------------------------------------------------------------
 
 if __name__ == "__main__":
 
     np.random.seed(1985)
 
-    # Carica output Stage A
+    # Load output stage A
     with open(OUT_DIR / "Z_train.pkl", "rb") as f:
         Z_train = np.asarray(pickle.load(f), dtype=np.float32)
     with open(OUT_DIR / "Z_test.pkl", "rb") as f:
@@ -442,7 +442,7 @@ if __name__ == "__main__":
         meta = pickle.load(f)
     print(f"Stage A Z_train={Z_train.shape}  Z_test={Z_test.shape}  meta={meta}")
 
-    # Carica output Stage B
+    # Load output stage B
     with open(OUT_DIR / "spade_structured.pkl", "rb") as f:
         spade_structured = pickle.load(f)
     with open(OUT_DIR / "invvocab.pkl", "rb") as f:
@@ -456,37 +456,37 @@ if __name__ == "__main__":
     print(f"Stage B {len(spade_structured)} pattern  discrete_matrix {discrete_matrix.shape}  keep_idx {keep_idx}")
 
 
-    # Carica feature fisiche
+    # Load physical windows
     with open(OUT_DIR / "X_normalized.pkl", "rb") as f:
         X_phys_train = np.asarray(pickle.load(f), dtype=np.float32)
     with open(OUT_DIR / "X_normalized_test.pkl", "rb") as f:
         X_phys_test = np.asarray(pickle.load(f), dtype=np.float32)
 
 
-    # Costruisce discrete_matrix per il test set
+    # builds discrete matrix for test set
     print(f"\n# --------------------------------------------------------------------------------")
-    print("Discretizzazione test set")
+    print("Discretizatio test set")
 
     discrete_matrix_test = build_discrete_matrix(Z_test, disc_window=50)
-    print(f"  discrete_matrix_test shape: {discrete_matrix_test.shape}")
+    print(f"discrete_matrix_test shape: {discrete_matrix_test.shape}")
 
     # Design matrix
     print(f"\n# --------------------------------------------------------------------------------")
-    print("Design matrix X secondo dCNN reservoir (binario)")
+    print("Design matrix X second dCNN reservoir (binary)")
 
     X_des, res_states = build_design_matrix(Z_train)
     N_fit = Z_train.shape[0] - HORIZON
     X_fit = X_des[:N_fit]
     y_fit = X_phys_train[HORIZON:N_fit + HORIZON, TARGET_PHYS_COL:TARGET_PHYS_COL+1]
-    print(f"Target fisico: col {TARGET_PHYS_COL}  shape={y_fit.shape}")
+    print(f"physical target: col {TARGET_PHYS_COL}  shape={y_fit.shape}")
     print(f"X_fit={X_fit.shape}  y_fit={y_fit.shape}")
 
     # Parsing + confidence filter + SAT sanity
     print(f"\n# --------------------------------------------------------------------------------")
-    print(" Regole ILP + parsing + confidence filter + SAT sanity")
+    print("ILP Rules + parsing + confidence filter + SAT sanity")
 
     aleph_rules_raw = parse_aleph_rules(aleph_output_text)
-    print(f"Regole pre-filtro: {len(aleph_rules_raw)}")
+    print(f"pre-filter rules: {len(aleph_rules_raw)}")
 
     # confidence filter
     aleph_rules_conf = filter_rules_confidence(
@@ -497,9 +497,9 @@ if __name__ == "__main__":
 
     # SAT sanity filter
     aleph_rules = sat_sanity_filter(aleph_rules_conf)
-    print(f"Regole finali: {len(aleph_rules)}")
+    print(f"Final rules: {len(aleph_rules)}")
 
-    # Salva programma ASP
+    # save asp program
     asp_program = build_asp_program(aleph_rules)
     with open(OUT_DIR / "rules.asp", "w", encoding="utf-8") as f:
         f.write(asp_program)
@@ -507,11 +507,11 @@ if __name__ == "__main__":
 
     # Penalty matrix R
     print(f"\n# --------------------------------------------------------------------------------")
-    print("Penalty matrix R da regole filtrate")
+    print("Penalty matrix R from filtered rules")
 
     if aleph_rules:
         discrete_matrix_full = build_discrete_matrix(Z_train, disc_window=50)
-        print(f"  discrete_matrix_full shape: {discrete_matrix_full.shape}")
+        print(f"discrete_matrix_full shape: {discrete_matrix_full.shape}")
         R = build_penalty_matrix(
             aleph_rules, discrete_matrix_full, X_fit,
             keep_idx, HORIZON, L, STRIDE,
@@ -534,18 +534,18 @@ if __name__ == "__main__":
     W_baseline = solve_readout(X_fit, y_fit, np.zeros_like(R), LAMBDA)
     mse_train  = float(np.mean((y_fit - X_fit @ W_out) ** 2))
     mse_base   = float(np.mean((y_fit - X_fit @ W_baseline) ** 2))
-    print(f"MSE train CON regole:    {mse_train:.6f}")
-    print(f"MSE train SENZA regole:  {mse_base:.6f}")
+    print(f"MSE train WITH rules:    {mse_train:.6f}")
+    print(f"MSE train WITHOUT rules:  {mse_base:.6f}")
 
-    # Salva
+    # save
     for fname, obj in [("W_readout.pkl", W_out),
                         ("stage_c_predictions.pkl", X_des @ W_out),
                         ("stage_c_R.pkl", R)]:
         with open(OUT_DIR / fname, "wb") as f:
             pickle.dump(obj, f)
-        print(f"  Salvato → {OUT_DIR / fname}")
+        print(f"saved in → {OUT_DIR / fname}")
 
-    # ── [5/5] Inference + ASP zero-violation check ───────────────────────────
+    # Inference + ASP zero-violation check
     print(f"\n# --------------------------------------------------------------------------------")
     print("Inference with ASP zero-violation check")
 
@@ -567,8 +567,8 @@ if __name__ == "__main__":
     preds_base_test = X_fit_test @ W_baseline
     mse_test      = float(np.mean((y_fit_test - preds_test) ** 2))
     mse_base_test = float(np.mean((y_fit_test - preds_base_test) ** 2))
-    print(f"\nMSE test CON regole:  {mse_test:.6f}")
-    print(f"MSE test SENZA regole:  {mse_base_test:.6f}")
+    print(f"\nMSE test WITH rules:  {mse_test:.6f}")
+    print(f"MSE test WITHOUT rules:  {mse_base_test:.6f}")
 
     print("\nASP Test set:")
     asp_test = check_zero_violations(
@@ -580,16 +580,16 @@ if __name__ == "__main__":
     pred_demo = predict_next(Z_train[-1], W_out)
 
 
-    # Riepilogo finale
+    # Final summary
     delta = mse_base_test - mse_test
     print(f"\n# --------------------------------------------------------------------------------")
-    print(f"\n MSE train CON regole:   {mse_train:.6f}")
-    print(f"MSE train SENZA regole:  {mse_base:.6f}")
-    print(f"MSE test CON regole:  {mse_test:.6f}  (celle mai viste)")
-    print(f"MSE test SENZA regole:  {mse_base_test:.6f}  (celle mai viste)")
+    print(f"\n MSE train WITH rules:   {mse_train:.6f}")
+    print(f"MSE train WITHOUT rules:  {mse_base:.6f}")
+    print(f"MSE test WITH rules:  {mse_test:.6f}  (on unseen cells)")
+    print(f"MSE test WITHOUT rules:  {mse_base_test:.6f}  (on unseen cells)")
     print(f"λ   : {LAMBDA:.0e}")
-    print(f"Δ MSE test (regole aiutano se > 0): {delta:+.6f}")
-    print(f"Regole usate: {len(aleph_rules)}  (post-filtro + SAT sanity)")
-    print(f"Violazioni ASP train: {asp_train['violations']}/{asp_train['active_total']}")
-    print(f"Violazioni ASP test:  {asp_test['violations']}/{asp_test['active_total']}")
+    print(f"Δ MSE test (rules help if > 0): {delta:+.6f}")
+    print(f"Used rules: {len(aleph_rules)}  (post-filter + SAT sanity)")
+    print(f"Violations ASP train: {asp_train['violations']}/{asp_train['active_total']}")
+    print(f"Violations ASP test:  {asp_test['violations']}/{asp_test['active_total']}")
     print(f"\n# --------------------------------------------------------------------------------")
